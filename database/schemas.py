@@ -27,6 +27,40 @@ async def create_indexes(db) -> None:
         IndexModel([("created_at", DESCENDING)], name="users_created_at"),
     ])
 
+    # ── sessions ───────────────────────────────────────────────────────────
+    await db.sessions.create_indexes([
+        IndexModel([("user_id", ASCENDING)], unique=True, name="sessions_user_id_unique"),
+        IndexModel([("last_active", DESCENDING)], name="sessions_last_active"),
+    ])
+
+    # ── chats ──────────────────────────────────────────────────────────────
+    await db.chats.create_indexes([
+        IndexModel([("user_id", ASCENDING)], name="chats_user_id"),
+        IndexModel([("chat_id", ASCENDING)], name="chats_chat_id"),
+        IndexModel([("user_id", ASCENDING), ("chat_id", ASCENDING)], unique=True, name="chats_user_id_chat_id_unique"),
+    ])
+
+    # ── jobs ───────────────────────────────────────────────────────────────
+    await db.jobs.create_indexes([
+        IndexModel([("user_id", ASCENDING)], name="jobs_user_id"),
+        IndexModel([("status", ASCENDING)], name="jobs_status"),
+        IndexModel([("created_at", DESCENDING)], name="jobs_created_at"),
+        IndexModel([("job_type", ASCENDING)], name="jobs_job_type"),
+    ])
+
+    # ── logs ───────────────────────────────────────────────────────────────
+    await db.logs.create_indexes([
+        IndexModel([("user_id", ASCENDING)], name="logs_user_id"),
+        IndexModel([("action", ASCENDING)], name="logs_action"),
+        IndexModel([("created_at", DESCENDING)], name="logs_created_at"),
+    ])
+
+    # ── premium ────────────────────────────────────────────────────────────
+    await db.premium.create_indexes([
+        IndexModel([("user_id", ASCENDING)], unique=True, name="premium_user_id_unique"),
+        IndexModel([("expires_at", ASCENDING)], name="premium_expires_at"),
+    ])
+
     # ── archive_jobs ───────────────────────────────────────────────────────
     await db.archive_jobs.create_indexes([
         IndexModel([("user_id", ASCENDING)], name="archive_jobs_user_id"),
@@ -57,4 +91,4 @@ async def create_indexes(db) -> None:
         IndexModel([("created_at", DESCENDING)], name="admin_logs_created_at"),
     ])
 
-    logger.info("✅ schemas.py indexes created (archive_jobs, duplicate_logs, premium_users, admin_logs)")
+    logger.info("✅ schemas.py indexes created (users, sessions, chats, jobs, logs, premium, archive_jobs, duplicate_logs, premium_users, admin_logs)")
