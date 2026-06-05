@@ -13,7 +13,6 @@ Collections:
 import logging
 from datetime import datetime, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import IndexModel, ASCENDING, DESCENDING
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -26,7 +25,6 @@ async def init_db():
     global _client, db
     _client = AsyncIOMotorClient(settings.MONGODB_URI)
     db = _client[settings.MONGODB_DB_NAME]
-    await _create_indexes()
     from database.schemas import create_indexes as create_schema_indexes
     await create_schema_indexes(db)
     logger.info(f"✅ MongoDB connected → {settings.MONGODB_DB_NAME}")
@@ -35,54 +33,6 @@ async def init_db():
 async def close_db():
     if _client:
         _client.close()
-
-
-async def _create_indexes():
-    """Create all necessary indexes."""
-
-    # users
-    await db.users.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("username", ASCENDING)]),
-        IndexModel([("is_premium", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-    ])
-
-    # sessions
-    await db.sessions.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("last_active", DESCENDING)]),
-    ])
-
-    # chats
-    await db.chats.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("chat_id", ASCENDING)]),
-        IndexModel([("user_id", ASCENDING), ("chat_id", ASCENDING)], unique=True),
-    ])
-
-    # jobs
-    await db.jobs.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("status", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-        IndexModel([("job_type", ASCENDING)]),
-    ])
-
-    # logs
-    await db.logs.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("action", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-    ])
-
-    # premium
-    await db.premium.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("expires_at", ASCENDING)]),
-    ])
-
-    logger.info("✅ MongoDB indexes created")
 
 
 # ── Document factories (create new docs with correct shape) ──
@@ -123,46 +73,35 @@ def new_session_doc(user_id: int, encrypted_session: str, phone: str) -> dict:
 
 
 def new_chat_doc(user_id: int, chat_id: int, chat_type: str,
-                 title: str, role: str, topic_id: int = None) -> dict:
-    """
-    role: "source" | "destination" | "both"
-    chat_type: "private" | "group" | "supergroup" | "channel"
-    """
+          chat_title: str = None, is_source: bool = True) -> dict:
     return {
         "user_id": user_id,
         "chat_id": chat_id,
-        "chat_type": chat_type,
-        "title": title,
-        "role": role,
-        "topic_id": topic_id,
-        "is_active": True,
+        "chat_type": chat_type,  # private | group | supergroup | channel
+        "chat_title": chat_title,
+        "is_source": is_source,
         "created_at": datetime.now(timezone.utc),
     }
 
 
-def new_job_doc(user_id: int, job_type: str, payload: dict) -> dict:
-    """
-    job_type: "archive" | "forward" | "duplicate_check" | "history_forward"
-    status: "pending" | "running" | "done" | "failed" | "paused"
-    """
+def new_job_doc(user_id: int, job_type: str, source_chat_id: int,
+         dest_chat_id: int, status: str = "pending") -> dict:
     return {
         "user_id": user_id,
-        "job_type": job_type,
-        "status": "pending",
-        "payload": payload,
-        "progress": 0,
-        "error": None,
+        "job_type": job_type,  # archive | forward
+        "source_chat_id": source_chat_id,
+        "dest_chat_id": dest_chat_id,
+        "status": status,  # pending | running | done | failed
+        "message_count": 0,
+        "forwarded_count": 0,
+        "duplicate_count": 0,
+        "error_count": 0,
         "created_at": datetime.now(timezone.utc),
         "updated_at": datetime.now(timezone.utc),
     }
 
 
 def new_log_doc(user_id: int, action: str, details: dict = None) -> dict:
-    """
-    action: "forwarded" | "duplicate_found" | "duplicate_moved" |
-            "download_restricted" | "login" | "logout" | "error" |
-            "ban" | "mute" | "kick" | "admin_action"
-    """
     return {
         "user_id": user_id,
         "action": action,
@@ -170,43 +109,3 @@ def new_log_doc(user_id: int, action: str, details: dict = None) -> dict:
         "created_at": datetime.now(timezone.utc),
     }
 
-
-def new_premium_doc(user_id: int, granted_by: int, expires_at=None) -> dict:
-    return {
-        "user_id": user_id,
-        "granted_by": granted_by,
-        "expires_at": expires_at,   # None = lifetime
-        "created_at": datetime.now(timezone.utc),
-    }
-
-
-# ── Convenience queries ──
-
-async def get_user(user_id: int) -> dict | None:
-    return await db.users.find_one({"user_id": user_id})
-
-
-async def upsert_user(user_id: int, update_fields: dict):
-    update_fields["updated_at"] = datetime.now(timezone.utc)
-    await db.users.update_one(
-        {"user_id": user_id},
-        {"$set": update_fields},
-        upsert=True,
-    )
-
-
-async def is_premium(user_id: int) -> bool:
-    user = await get_user(user_id)
-    if not user:
-        return False
-    # Check test_mode override
-    if user.get("test_mode") == "premium":
-        return True
-    if user.get("test_mode") == "free":
-        return False
-    return user.get("is_premium", False)
-
-
-async def log_action(user_id: int, action: str, details: dict = None):
-    doc = new_log_doc(user_id, action, details)
-    await db.logs.insert_one(doc)
