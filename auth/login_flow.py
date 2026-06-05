@@ -65,9 +65,15 @@ async def _schedule_cleanup(user_id: int) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-async def start_login(user_id: int, phone_number: str) -> dict:
+async def start_login(user_id: int, phone_number: str, tg_user=None) -> dict:
     """
     Create a temporary TelegramClient and send an OTP to phone_number.
+
+    Args:
+        user_id:      Telegram bot user ID.
+        phone_number: Phone number in international format.
+        tg_user:      telegram.User object — stored so save_session can
+                      populate user_accounts with name/username.
 
     Returns:
         {"ok": True}                          on success
@@ -104,6 +110,7 @@ async def start_login(user_id: int, phone_number: str) -> dict:
         "client": client,
         "phone": phone_number,
         "phone_code_hash": result.phone_code_hash,
+        "tg_user": tg_user,
     }
 
     # Schedule auto-cleanup
@@ -154,7 +161,8 @@ async def verify_otp(user_id: int, otp_code: str) -> dict:
         return {"ok": False, "error": "unknown", "detail": str(e)}
 
     # Success — persist session
-    await SessionManager.save_session(user_id, client, phone=phone)
+    tg_user = _pending_clients.get(user_id, {}).get("tg_user")
+    await SessionManager.save_session(user_id, client, phone=phone, tg_user=tg_user)
     await upsert_user(user_id, {"login_state": "logged_in"})
     await _cleanup_pending(user_id)
     logger.info(f"User {user_id} logged in successfully (no 2FA)")
@@ -188,7 +196,8 @@ async def verify_2fa(user_id: int, password: str) -> dict:
         return {"ok": False, "error": "unknown", "detail": str(e)}
 
     # Success — persist session
-    await SessionManager.save_session(user_id, client, phone=phone)
+    tg_user = _pending_clients.get(user_id, {}).get("tg_user")
+    await SessionManager.save_session(user_id, client, phone=phone, tg_user=tg_user)
     await upsert_user(user_id, {"login_state": "logged_in"})
     await _cleanup_pending(user_id)
     logger.info(f"User {user_id} logged in successfully (2FA)")

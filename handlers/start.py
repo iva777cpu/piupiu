@@ -4,7 +4,7 @@ handlers/start.py
 """
 import logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ContextTypes
+from telegram.ext import ContextTypes, CallbackQueryHandler
 from database.mongodb import get_user, upsert_user, new_user_doc
 from middleware.subscription_gate import subscription_required
 
@@ -40,6 +40,9 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     keyboard = InlineKeyboardMarkup([
         [
+            InlineKeyboardButton("🔑 Login Account", callback_data="menu_login"),
+        ],
+        [
             InlineKeyboardButton("📦 Archive Setup", callback_data="menu_archive"),
             InlineKeyboardButton("🔍 Duplicates", callback_data="menu_duplicates"),
         ],
@@ -48,7 +51,6 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("⭐ Premium", callback_data="menu_premium"),
         ],
         [
-            InlineKeyboardButton("🔑 Login Account", callback_data="menu_login"),
             InlineKeyboardButton("❓ Help", callback_data="menu_help"),
         ],
     ])
@@ -115,3 +117,16 @@ async def help_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     await update.message.reply_text(help_text, parse_mode="Markdown")
+
+
+# ── Callback: menu_login button ───────────────────────────────────────────────
+
+async def menu_login_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the 🔑 Login Account inline button — trigger the /login flow."""
+    query = update.callback_query
+    await query.answer()
+    # Send a new message that kicks off the login conversation
+    await context.bot.send_message(
+        chat_id=query.message.chat_id,
+        text="Use /login to connect your Telegram account.",
+    )
