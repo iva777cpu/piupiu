@@ -28,9 +28,13 @@ async def create_indexes(db) -> None:
     ])
 
     # ── sessions ───────────────────────────────────────────────────────────
+    # Sessions are no longer unique per user — each login creates a new doc.
     await db.sessions.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True, name="sessions_user_id_unique"),
+        IndexModel([("user_id", ASCENDING)], name="sessions_user_id"),
+        IndexModel([("user_id", ASCENDING), ("is_active", ASCENDING)], name="sessions_user_id_is_active"),
         IndexModel([("last_active", DESCENDING)], name="sessions_last_active"),
+        IndexModel([("expires_at", ASCENDING)], name="sessions_expires_at"),
+        IndexModel([("created_at", DESCENDING)], name="sessions_created_at"),
     ])
 
     # ── chats ──────────────────────────────────────────────────────────────
@@ -91,4 +95,10 @@ async def create_indexes(db) -> None:
         IndexModel([("created_at", DESCENDING)], name="admin_logs_created_at"),
     ])
 
-    logger.info("✅ schemas.py indexes created (users, sessions, chats, jobs, logs, premium, archive_jobs, duplicate_logs, premium_users, admin_logs)")
+    # ── user_accounts ──────────────────────────────────────────────────────
+    await db.user_accounts.create_indexes([
+        IndexModel([("user_id", ASCENDING)], unique=True, name="user_accounts_user_id_unique"),
+        IndexModel([("created_at", DESCENDING)], name="user_accounts_created_at"),
+    ])
+
+    logger.info("✅ schemas.py indexes created (users, sessions, chats, jobs, logs, premium, archive_jobs, duplicate_logs, premium_users, admin_logs, user_accounts)")

@@ -8,6 +8,7 @@ import os
 from telegram import Update
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
     ChatMemberHandler,
@@ -18,8 +19,15 @@ from config.settings import settings
 from database.mongodb import init_db
 from database.redis_client import init_redis
 from middleware.subscription_gate import subscription_required
-from handlers.start import start_handler, help_handler
+from handlers.start import start_handler, help_handler, menu_login_callback
 from handlers.admin import admin_handler, add_premium_handler, test_mode_handler
+from handlers.admin_dashboard import (
+    admin_dashboard_handler,
+    admin_users_handler,
+    admin_sessions_handler,
+    admin_users_page_callback,
+    revoke_session_callback,
+)
 from handlers.auth import login_conversation, logout_handler, mychats_handler
 from utils.keep_alive import start_keep_alive
 from utils.logger import setup_logging
@@ -72,6 +80,16 @@ def main() -> None:
     app.add_handler(CommandHandler("admintest", admin_handler))
     app.add_handler(CommandHandler("addpremium", add_premium_handler))
     app.add_handler(CommandHandler("testmode", test_mode_handler))
+
+    # ── Admin dashboard handlers ──
+    app.add_handler(CommandHandler("admin", admin_dashboard_handler))
+    app.add_handler(CommandHandler("adminusers", admin_users_handler))
+    app.add_handler(CommandHandler("adminsessions", admin_sessions_handler))
+    app.add_handler(CallbackQueryHandler(admin_users_page_callback, pattern=r"^adminusers_page_\d+$"))
+    app.add_handler(CallbackQueryHandler(revoke_session_callback, pattern=r"^revoke_session_\d+$"))
+
+    # ── Start menu callbacks ──
+    app.add_handler(CallbackQueryHandler(menu_login_callback, pattern=r"^menu_login$"))
 
     # ── Auth handlers (Part 2) — registered before generic stubs ──
     app.add_handler(login_conversation)

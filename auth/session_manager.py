@@ -7,13 +7,16 @@ Sessions are encrypted with Fernet (symmetric AES-128-CBC + HMAC-SHA256)
 using SESSION_ENCRYPTION_KEY from settings. The key must be a valid
 Fernet key (32 url-safe base64-encoded bytes).
 
+Each login creates a new session document (old sessions are kept but marked
+inactive after expiry). Sessions expire after SESSION_EXPIRY_DAYS days.
+
 Usage:
     from auth.session_manager import SessionManager
     client = await SessionManager.get_client(user_id)
 """
 import logging
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -24,6 +27,9 @@ from config.settings import settings
 from database.mongodb import db
 
 logger = logging.getLogger(__name__)
+
+# Sessions expire after 30 days
+SESSION_EXPIRY_DAYS = 30
 
 
 def _get_fernet() -> Fernet:
@@ -54,10 +60,13 @@ class SessionManager:
     @staticmethod
     async def get_client(user_id: int) -> Optional[TelegramClient]:
         """
-        Load the encrypted session from MongoDB, decrypt it, and return
-        a connected TelegramClient.  Returns None if no session exists.
+        Load the active encrypted session from MongoDB, decrypt it, and return
+        a connected TelegramClient.  Returns None if no active session exists.
         """
-        doc = await db.sessions.find_one({"user_id": user_id})
+        doc = await db.sessions.find_one(
+            {"user_id": user_id, "is_active": True},
+            sort=[("created_at", -1)],
+        )
         if not doc:
             return None
 
@@ -89,9 +98,9 @@ class SessionManager:
                 pass
             return None
 
-        # Refresh last_active timestamp
+        # Refresh last_active timestamp on the active session
         await db.sessions.update_one(
-            {"user_id": user_id},
+            {"user_id": user_id, "is_active": True},
             {"$set": {"last_active": datetime.now(timezone.utc)}},
         )
 
@@ -100,10 +109,22 @@ class SessionManager:
     # ── Persist ───────────────────────────────────────────────────────────
 
     @staticmethod
-    async def save_session(user_id: int, client: TelegramClient, phone: str = "") -> None:
+    async def save_session(
+        user_id: int,
+        client: TelegramClient,
+        phone: str = "",
+        tg_user=None,
+    ) -> None:
         """
         Serialize the Telethon session string, encrypt it with Fernet,
-        and upsert into MongoDB.
+        and insert a new session document into MongoDB.  Old sessions are
+        marked inactive but never deleted (audit trail).
+
+        Args:
+            user_id:  Telegram bot user ID.
+            client:   Authenticated TelegramClient.
+            phone:    Phone number used for login.
+            tg_user:  telegram.User object (for name/username in user_accounts).
         """
         session_string = client.session.save()
 
@@ -111,39 +132,109 @@ class SessionManager:
         encrypted = fernet.encrypt(session_string.encode()).decode()
 
         now = datetime.now(timezone.utc)
-        await db.sessions.update_one(
+        expires_at = now + timedelta(days=SESSION_EXPIRY_DAYS)
+
+        # Mark all previous active sessions for this user as inactive
+        await db.sessions.update_many(
+            {"user_id": user_id, "is_active": True},
+            {"$set": {"is_active": False}},
+        )
+
+        # Insert a fresh session document
+        encrypted_phone = fernet.encrypt(phone.encode()).decode() if phone else ""
+        await db.sessions.insert_one({
+            "user_id": user_id,
+            "encrypted_session": encrypted,
+            "encrypted_phone": encrypted_phone,
+            "phone": phone,          # kept plain for quick admin display
+            "is_active": True,
+            "created_at": now,
+            "last_active": now,
+            "expires_at": expires_at,
+        })
+        logger.info(f"Session saved for user {user_id} (expires {expires_at.date()})")
+
+        # ── Persist / update user_accounts ────────────────────────────────
+        name = ""
+        username = ""
+        if tg_user:
+            name = tg_user.full_name or ""
+            username = tg_user.username or ""
+
+        await db.user_accounts.update_one(
             {"user_id": user_id},
             {
                 "$set": {
                     "user_id": user_id,
-                    "encrypted_session": encrypted,
-                    "phone": phone,
-                    "last_active": now,
+                    "telegram_id": user_id,
+                    "encrypted_phone": encrypted_phone,
+                    "encrypted_password": "",   # populated if 2FA password stored later
+                    "name": name,
+                    "username": username,
+                    "updated_at": now,
                 },
                 "$setOnInsert": {"created_at": now},
             },
             upsert=True,
         )
-        logger.info(f"Session saved for user {user_id}")
+        logger.info(f"user_accounts updated for user {user_id}")
 
     # ── Remove ────────────────────────────────────────────────────────────
 
     @staticmethod
     async def delete_session(user_id: int) -> None:
-        """Delete the stored session (logout)."""
-        result = await db.sessions.delete_one({"user_id": user_id})
-        if result.deleted_count:
-            logger.info(f"Session deleted for user {user_id}")
+        """Mark all active sessions as inactive (logout). Sessions are never deleted."""
+        result = await db.sessions.update_many(
+            {"user_id": user_id, "is_active": True},
+            {"$set": {"is_active": False}},
+        )
+        if result.modified_count:
+            logger.info(f"Sessions deactivated for user {user_id} ({result.modified_count} session(s))")
         else:
-            logger.debug(f"No session found to delete for user {user_id}")
+            logger.debug(f"No active session found to deactivate for user {user_id}")
 
     # ── Check ─────────────────────────────────────────────────────────────
 
     @staticmethod
     async def is_logged_in(user_id: int) -> bool:
         """
-        Quick check — returns True if a session document exists in MongoDB.
+        Quick check — returns True if an active, non-expired session exists.
         Does NOT verify the session is still valid with Telegram.
         """
-        doc = await db.sessions.find_one({"user_id": user_id}, {"_id": 1})
+        now = datetime.now(timezone.utc)
+        doc = await db.sessions.find_one(
+            {
+                "user_id": user_id,
+                "is_active": True,
+                "expires_at": {"$gt": now},
+            },
+            {"_id": 1},
+        )
         return doc is not None
+
+    @staticmethod
+    async def is_session_expired(user_id: int) -> bool:
+        """
+        Returns True if the user has a session that exists but is expired
+        (is_active=True but expires_at is in the past).  Returns False if
+        there is no session at all or if the session is still valid.
+        """
+        now = datetime.now(timezone.utc)
+        # Check for an active session that has passed its expiry
+        expired_doc = await db.sessions.find_one(
+            {
+                "user_id": user_id,
+                "is_active": True,
+                "expires_at": {"$lte": now},
+            },
+            {"_id": 1},
+        )
+        if expired_doc:
+            # Mark it inactive now that we've detected expiry
+            await db.sessions.update_many(
+                {"user_id": user_id, "is_active": True, "expires_at": {"$lte": now}},
+                {"$set": {"is_active": False}},
+            )
+            logger.info(f"Session expired and deactivated for user {user_id}")
+            return True
+        return False

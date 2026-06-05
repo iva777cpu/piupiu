@@ -109,7 +109,7 @@ async def phone_number_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         parse_mode="Markdown",
     )
 
-    result = await start_login(update.effective_user.id, phone)
+    result = await start_login(update.effective_user.id, phone, tg_user=update.effective_user)
 
     if not result["ok"]:
         error = result.get("error", "unknown")
@@ -295,6 +295,13 @@ async def mychats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     save them to the DB, and display a formatted list.
     """
     user_id = update.effective_user.id
+
+    # Check expiry before checking login status (is_session_expired also deactivates)
+    if await SessionManager.is_session_expired(user_id):
+        await update.message.reply_text(
+            "⏰ Your session has expired. Please /login again to continue."
+        )
+        return
 
     if not await SessionManager.is_logged_in(user_id):
         await update.message.reply_text(
