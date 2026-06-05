@@ -13,7 +13,6 @@ Collections:
 import logging
 from datetime import datetime, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import IndexModel, ASCENDING, DESCENDING
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -26,7 +25,6 @@ async def init_db():
     global _client, db
     _client = AsyncIOMotorClient(settings.MONGODB_URI)
     db = _client[settings.MONGODB_DB_NAME]
-    await _create_indexes()
     from database.schemas import create_indexes as create_schema_indexes
     await create_schema_indexes(db)
     logger.info(f"✅ MongoDB connected → {settings.MONGODB_DB_NAME}")
@@ -35,54 +33,6 @@ async def init_db():
 async def close_db():
     if _client:
         _client.close()
-
-
-async def _create_indexes():
-    """Create all necessary indexes."""
-
-    # users
-    await db.users.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("username", ASCENDING)]),
-        IndexModel([("is_premium", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-    ])
-
-    # sessions
-    await db.sessions.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("last_active", DESCENDING)]),
-    ])
-
-    # chats
-    await db.chats.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("chat_id", ASCENDING)]),
-        IndexModel([("user_id", ASCENDING), ("chat_id", ASCENDING)], unique=True),
-    ])
-
-    # jobs
-    await db.jobs.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("status", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-        IndexModel([("job_type", ASCENDING)]),
-    ])
-
-    # logs
-    await db.logs.create_indexes([
-        IndexModel([("user_id", ASCENDING)]),
-        IndexModel([("action", ASCENDING)]),
-        IndexModel([("created_at", DESCENDING)]),
-    ])
-
-    # premium
-    await db.premium.create_indexes([
-        IndexModel([("user_id", ASCENDING)], unique=True),
-        IndexModel([("expires_at", ASCENDING)]),
-    ])
-
-    logger.info("✅ MongoDB indexes created")
 
 
 # ── Document factories (create new docs with correct shape) ──
